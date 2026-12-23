@@ -31,7 +31,19 @@ class MainActivity : Activity() {
     private val green = Color.rgb(48, 210, 135)
     private val white = Color.WHITE
     private val muted = Color.rgb(155, 169, 190)
+private val bluetoothManager by lazy {
+    getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+}
 
+private val bluetoothAdapter by lazy {
+    bluetoothManager.adapter
+}
+
+private var bleScanner: BluetoothLeScanner? = null
+
+private val foundDevices = mutableListOf<BluetoothDevice>()
+
+private var isScanning = false
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
     private var pashto = false
