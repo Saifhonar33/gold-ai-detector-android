@@ -373,34 +373,64 @@ private fun stopBleScan() {
 }
 
 private fun scanPage() {
-        addTitle(
-            tr("LIVE SCAN", "ژوندی سکن"),
-            tr("Signal monitoring interface", "د سیګنال د څارنې برخه")
-        )
+    addTitle(
+        tr("LIVE SCAN", "ژوندی سکن"),
+        tr("ESP32-S3 Bluetooth connection", "د ESP32-S3 بلوتوث اتصال")
+    )
 
-        card(
-            tr("DETECTOR CONNECTION", "د کشف‌کوونکي اتصال"),
-            tr("ESP32-S3: NOT CONNECTED",
-                "ESP32-S3: لا نه دی نښلول شوی")
-        )
+    card(
+        tr("DETECTOR CONNECTION", "د کشف‌کوونکي اتصال"),
+        tr("BLE READY • NOT CONNECTED",
+            "BLE چمتو دی • لا نه دی نښلول شوی")
+    )
 
-        card(
-            tr("SIGNAL MONITOR", "د سیګنال څارونکی"),
-            tr("No real sensor signal available.",
-                "اوس مهال واقعي سنسر سیګنال نشته.")
-        )
-
-        card(
-            tr("SCAN MODE", "د سکن حالت"),
-            "PI • Pulse Induction"
-        )
-
-        card(
-            tr("IMPORTANT", "مهم"),
-            tr("Demo interface only. No real scanning is being performed.",
-                "دا یوازې ازمایښتي صفحه ده؛ واقعي سکن نه ترسره کېږي.")
-        )
+    val startButton = Button(this).apply {
+        text = tr("START BLE SCAN", "د بلوتوث لټون پیل کړه")
+        setOnClickListener {
+            startBleScan()
+        }
     }
+    content.addView(startButton)
+
+    val stopButton = Button(this).apply {
+        text = tr("STOP SCAN", "لټون بند کړه")
+        setOnClickListener {
+            stopBleScan()
+            Toast.makeText(
+                this@MainActivity,
+                "Scan stopped",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+    content.addView(stopButton)
+
+    space(12)
+
+    card(
+        tr("FOUND DEVICES", "پیدا شوي وسایل"),
+        if (foundDevices.isEmpty())
+            tr("No devices found yet.", "تر اوسه کوم وسیله نه ده پیدا شوې.")
+        else
+            tr("Devices found: ", "پیدا شوي وسایل: ") + foundDevices.size
+    )
+
+    for (device in foundDevices) {
+        val name = try {
+            device.name ?: "Unknown BLE Device"
+        } catch (_: SecurityException) {
+            "BLE Device"
+        }
+
+        card(name, device.address)
+    }
+
+    card(
+        tr("IMPORTANT", "مهم"),
+        tr("BLE scanning only. Real detector data is not connected yet.",
+            "یوازې د BLE لټون دی؛ د کشف‌کوونکي واقعي معلومات لا نه دي نښلول شوي.")
+    )
+}
 
     private fun aiPage() {
         addTitle(
