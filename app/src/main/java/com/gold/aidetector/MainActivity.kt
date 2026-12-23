@@ -48,6 +48,37 @@ private var bleScanner: BluetoothLeScanner? = null
 private val foundDevices = mutableListOf<BluetoothDevice>()
 
 private var isScanning = false
+    private val scanHandler = Handler(Looper.getMainLooper())
+
+private val scanCallback = object : ScanCallback() {
+    override fun onScanResult(
+        callbackType: Int,
+        result: ScanResult
+    ) {
+        val device = result.device
+
+        if (foundDevices.none { it.address == device.address }) {
+            foundDevices.add(device)
+
+            runOnUiThread {
+                if (currentPage == "Scan") {
+                    renderPage()
+                }
+            }
+        }
+    }
+
+    override fun onScanFailed(errorCode: Int) {
+        isScanning = false
+        runOnUiThread {
+            Toast.makeText(
+                this@MainActivity,
+                "BLE scan failed: $errorCode",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+}
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
     private var pashto = false
