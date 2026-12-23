@@ -88,10 +88,9 @@ class MainActivity : Activity() {
         header.addView(language)
 
         root.addView(header)
-
-        val scroll = ScrollView(this).apply {
-            fillViewport = true
-        }
+val scroll = ScrollView(this).apply {
+    isFillViewport = true
+}
 
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
