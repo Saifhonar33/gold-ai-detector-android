@@ -1,4 +1,4 @@
-
+import android.bluetooth.BluetoothDevice
 package com.gold.aidetector
 
 import android.app.Activity
