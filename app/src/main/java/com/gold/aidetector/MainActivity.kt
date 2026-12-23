@@ -298,7 +298,81 @@ val scroll = ScrollView(this).apply {
         )
     }
 
-    private fun scanPage() {
+   private val BLE_PERMISSION_CODE = 1001
+
+private fun startBleScan() {
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val permissions = arrayOf(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT
+        )
+
+        val missing = permissions.filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+
+        if (missing.isNotEmpty()) {
+            requestPermissions(
+                missing.toTypedArray(),
+                BLE_PERMISSION_CODE
+            )
+            return
+        }
+    }
+
+    if (bluetoothAdapter == null) {
+        Toast.makeText(this, "Bluetooth not supported", Toast.LENGTH_LONG).show()
+        return
+    }
+
+    if (!bluetoothAdapter.isEnabled) {
+        Toast.makeText(this, "Please turn on Bluetooth", Toast.LENGTH_LONG).show()
+        return
+    }
+
+    bleScanner = bluetoothAdapter.bluetoothLeScanner
+
+    if (bleScanner == null) {
+        Toast.makeText(this, "BLE scanner unavailable", Toast.LENGTH_LONG).show()
+        return
+    }
+
+    foundDevices.clear()
+    isScanning = true
+
+    try {
+        bleScanner?.stopScan(scanCallback)
+
+        Toast.makeText(
+            this,
+            "Searching for BLE devices...",
+            Toast.LENGTH_SHORT
+        ).show()
+
+        scanHandler.postDelayed({
+            stopBleScan()
+        }, 10000)
+
+    } catch (e: SecurityException) {
+        isScanning = false
+        Toast.makeText(this, "Bluetooth permission required", Toast.LENGTH_LONG).show()
+    }
+}
+
+private fun stopBleScan() {
+    if (!isScanning) return
+
+    try {
+        bleScanner?.stopScan
+        (scanCallback)
+    } catch (_: SecurityException) {
+    }
+
+    isScanning = false
+}
+
+private fun scanPage() {
         addTitle(
             tr("LIVE SCAN", "ژوندی سکن"),
             tr("Signal monitoring interface", "د سیګنال د څارنې برخه")
