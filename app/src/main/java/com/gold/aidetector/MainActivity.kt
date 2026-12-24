@@ -358,8 +358,7 @@ private fun stopBleScan() {
     if (!isScanning) return
 
     try {
-        bleScanner?.stopScan
-        (scanCallback)
+        bleScanner?.stopScan(scanCallback)
     } catch (_: SecurityException) {
     }
 
