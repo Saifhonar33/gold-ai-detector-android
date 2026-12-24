@@ -186,22 +186,27 @@ class MainActivity : Activity() {
             setPadding(15.dp(), 16.dp(), 15.dp(), 20.dp())
         }
 
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            addView(content)
-        }
+val scroll = ScrollView(this).apply {
+    isFillViewport = true
+    addView(content)
+}
 
-        root.addView(
-            scroll,
-            LinearLayout.LayoutParams(0, 0, 1f)
-        )
+root.addView(
+    scroll,
+    LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        0,
+        1f
+    )
+)
 
-        nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(3.dp(), 8.dp(), 3.dp(), 8.dp())
-            background = shape(panel, 0)
-        }
+nav = LinearLayout(this).apply {
+    orientation = LinearLayout.HORIZONTAL
+    gravity = Gravity.CENTER
+    setPadding(3.dp(), 8.dp(), 3.dp(), 8.dp())
+    background = shape(panel, 0)
+}
+
 
         root.addView(nav)
         setContentView(root)
