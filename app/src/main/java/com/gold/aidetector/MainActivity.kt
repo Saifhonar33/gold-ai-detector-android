@@ -1,10 +1,6 @@
 package com.gold.aidetector
 
-import android.bluetooth.BluetoothDevice
-import android.app.Activity
-import android.os.Bundle
-package com.gold.aidetector
-
+import android.Manifest
 import android.app.Activity
 import android.os.Bundle
 import android.graphics.Color
@@ -13,13 +9,12 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.*
-import android.Manifest
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
-import android.bluetooth.BluetoothLeScanner
+import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
-import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -27,6 +22,8 @@ import android.os.Handler
 import android.os.Looper
 import android.content.Intent
 import java.util.UUID
+
+class MainActivity : Activity() {
 class MainActivity : Activity() {
 
     private val bg = Color.rgb(8, 13, 24)
