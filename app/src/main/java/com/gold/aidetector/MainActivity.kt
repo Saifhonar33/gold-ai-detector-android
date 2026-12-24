@@ -22,10 +22,7 @@ import android.os.Handler
 import android.os.Looper
 import android.content.Intent
 import java.util.UUID
-
 class MainActivity : Activity() {
-class MainActivity : Activity() {
-
     private val bg = Color.rgb(8, 13, 24)
     private val panel = Color.rgb(18, 27, 43)
     private val gold = Color.rgb(238, 185, 65)
@@ -339,7 +336,7 @@ private fun startBleScan() {
     isScanning = true
 
     try {
-        bleScanner?.stopScan(scanCallback)
+        bleScanner?.startScan(scanCallback)
 
         Toast.makeText(
             this,
