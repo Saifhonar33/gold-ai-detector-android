@@ -1,94 +1,107 @@
+
 package com.gold.aidetector
 
 import android.Manifest
 import android.app.Activity
 import android.os.Bundle
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.*
-import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothManager
-import android.bluetooth.le.BluetoothLeScanner
-import android.bluetooth.le.ScanCallback
-import android.bluetooth.le.ScanResult
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.content.Intent
+import android.bluetooth.*
+import android.bluetooth.le.*
 import java.util.UUID
+
 class MainActivity : Activity() {
+
+    // COLORS
     private val bg = Color.rgb(8, 13, 24)
     private val panel = Color.rgb(18, 27, 43)
     private val gold = Color.rgb(238, 185, 65)
     private val green = Color.rgb(48, 210, 135)
     private val white = Color.WHITE
     private val muted = Color.rgb(155, 169, 190)
-private val bluetoothManager by lazy {
-    getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-}
+    private val red = Color.rgb(235, 75, 75)
 
-private val bluetoothAdapter by lazy {
-    bluetoothManager.adapter
-}
+    // BLUETOOTH UUID - ESP32 firmware must use the same UUIDs
+    private val SERVICE_UUID =
+        UUID.fromString("12345678-1234-1234-1234-1234567890AB")
 
-private var bleScanner: BluetoothLeScanner? = null
+    private val CHARACTERISTIC_UUID =
+        UUID.fromString("12345678-1234-1234-1234-1234567890AC")
 
-private val foundDevices = mutableListOf<BluetoothDevice>()
+    private val CCCD_UUID =
+        UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
-private var isScanning = false
+    private val bluetoothManager by lazy {
+        getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+    }
+
+    private val bluetoothAdapter by lazy {
+        bluetoothManager.adapter
+    }
+
+    private var bleScanner: BluetoothLeScanner? = null
+    private var connectedGatt: BluetoothGatt? = null
+    private var dataCharacteristic: BluetoothGattCharacteristic? = null
+
+    private val foundDevices = mutableListOf<BluetoothDevice>()
+
+    private var isScanning = false
+    private var isConnected = false
+    private var isConnecting = false
+
+    private var deviceStatus = "NOT CONNECTED"
+    private var sensorData = "WAITING FOR SENSOR DATA"
+    private var currentSignal = "--"
+
     private val scanHandler = Handler(Looper.getMainLooper())
 
-private val scanCallback = object : ScanCallback() {
-    override fun onScanResult(
-        callbackType: Int,
-        result: ScanResult
-    ) {
-        val device = result.device
-
-        if (foundDevices.none { it.address == device.address }) {
-            foundDevices.add(device)
-
-            runOnUiThread {
-                if (currentPage == "Scan") {
-                    renderPage()
-                }
-            }
-        }
-    }
-
-    override fun onScanFailed(errorCode: Int) {
-        isScanning = false
-        runOnUiThread {
-            Toast.makeText(
-                this@MainActivity,
-                "BLE scan failed: $errorCode",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-}
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
+
     private var pashto = false
-    private var currentPage = "AI"
+    private var currentPage = "Home"
 
-    private fun tr(en: String, ps: String) = if (pashto) ps else en
+    private val BLE_PERMISSION_CODE = 1001
 
+    // LANGUAGE
+    private fun tr(en: String, ps: String): String {
+        return if (pashto) ps else en
+    }
+
+    // ACTIVITY
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         showApp()
     }
 
-    private fun dp(v: Int): Int =
-        (v * resources.displayMetrics.density).toInt()
+    override fun onDestroy() {
+        stopBleScan()
+        try {
+            connectedGatt?.close()
+        } catch (_: Exception) {
+        }
+        connectedGatt = null
+        super.onDestroy()
+    }
 
-    private fun background(color: Int, radius: Int = 16): GradientDrawable {
+    // DESIGN HELPERS
+    private fun dp(value: Int): Int {
+        return (value * resources.displayMetrics.density).toInt()
+    }
+
+    private fun background(
+        color: Int,
+        radius: Int = 16
+    ): GradientDrawable {
         return GradientDrawable().apply {
             setColor(color)
             cornerRadius = dp(radius).toFloat()
@@ -105,12 +118,71 @@ private val scanCallback = object : ScanCallback() {
             text = value
             textSize = size
             setTextColor(color)
-            if (bold) setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER_VERTICAL
+            if (bold) setTypeface(null, Typeface.BOLD)
         }
     }
 
+    private fun space(height: Int) {
+        content.addView(
+            View(this),
+            LinearLayout.LayoutParams(1, dp(height))
+        )
+    }
+
+    private fun spaceIn(box: LinearLayout, height: Int) {
+        box.addView(
+            View(this),
+            LinearLayout.LayoutParams(1, dp(height))
+        )
+    }
+
+    private fun card(title: String, description: String) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = this@MainActivity.background(panel)
+        }
+
+        box.addView(text(title, 16f, gold, true))
+        spaceIn(box, 7)
+        box.addView(text(description, 13f, muted))
+
+        val params = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+
+        params.bottomMargin = dp(12)
+        content.addView(box, params)
+    }
+
+    private fun addTitle(title: String, subtitle: String) {
+        content.addView(text(title, 23f, gold, true))
+        content.addView(text(subtitle, 12f, muted))
+        space(16)
+    }
+
+    private fun addButton(
+        label: String,
+        action: () -> Unit
+    ) {
+        val button = Button(this).apply {
+            text = label
+            setOnClickListener { action() }
+        }
+
+        val params = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(50)
+        )
+        params.bottomMargin = dp(10)
+        content.addView(button, params)
+    }
+
+    // MAIN INTERFACE
     private fun showApp() {
+
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
@@ -121,16 +193,21 @@ private val scanCallback = object : ScanCallback() {
             setPadding(dp(20), dp(18), dp(20), dp(14))
         }
 
-        val brand = text("GOLD AI DETECTOR", 21f, gold, true)
-        header.addView(brand)
+        header.addView(text("GOLD AI DETECTOR", 21f, gold, true))
 
-        val subtitle = text(
-            tr("ADVANCED MINERAL INTELLIGENCE", "د منرالونو پرمختللی هوښیار سیستم"),
-            10f, muted, true
+        header.addView(
+            text(
+                tr(
+                    "ADVANCED MINERAL INTELLIGENCE",
+                    "د منرالونو پرمختللی هوښیار سیستم"
+                ),
+                10f,
+                muted,
+                true
+            )
         )
-        header.addView(subtitle)
 
-        val language = Button(this).apply {
+        val languageButton = Button(this).apply {
             text = if (pashto) "English" else "پښتو"
             setTextColor(gold)
             setBackgroundColor(Color.TRANSPARENT)
@@ -139,12 +216,13 @@ private val scanCallback = object : ScanCallback() {
                 showApp()
             }
         }
-        header.addView(language)
 
+        header.addView(languageButton)
         root.addView(header)
-val scroll = ScrollView(this).apply {
-    isFillViewport = true
-}
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+        }
 
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -152,10 +230,13 @@ val scroll = ScrollView(this).apply {
         }
 
         scroll.addView(content)
+
         root.addView(
             scroll,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
             )
         )
 
@@ -175,18 +256,22 @@ val scroll = ScrollView(this).apply {
         )
 
         for ((en, ps) in pages) {
-            val label = if (pashto) ps else en
+
             val button = TextView(this).apply {
-                text = label
+                text = if (pashto) ps else en
                 textSize = 10f
                 gravity = Gravity.CENTER
-                setTextColor(if (currentPage == en) gold else muted)
+                setTextColor(
+                    if (currentPage == en) gold else muted
+                )
                 setPadding(dp(2), dp(12), dp(2), dp(12))
+
                 setOnClickListener {
                     currentPage = en
                     showApp()
                 }
             }
+
             nav.addView(
                 button,
                 LinearLayout.LayoutParams(0, dp(52), 1f)
@@ -198,57 +283,7 @@ val scroll = ScrollView(this).apply {
         renderPage()
     }
 
-    private fun addTitle(title: String, subtitle: String) {
-        content.addView(text(title, 23f, gold, true))
-        content.addView(text(subtitle, 12f, muted))
-        space(16)
-    }
-
-    private fun space(height: Int) {
-        content.addView(View(this), LinearLayout.LayoutParams(1, dp(height)))
-    }
-
-    private fun card(title: String, description: String) {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = background(panel, 16)
-        }
-
-        box.addView(text(title, 16f, gold, true))
-        spaceIn(box, 7)
-        box.addView(text(description, 13f, muted))
-
-        val params = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-        params.bottomMargin = dp(12)
-        content.addView(box, params)
-    }
-
-    private fun spaceIn(box: LinearLayout, height: Int) {
-        box.addView(View(this), LinearLayout.LayoutParams(1, dp(height)))
-    }
-
-    private fun metric(title: String, value: String, note: String) {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(13), dp(13), dp(13), dp(13))
-            background = background(panel, 14)
-        }
-
-        box.addView(text(title, 12f, muted))
-        box.addView(text(value, 21f, gold, true))
-        box.addView(text(note, 10f, muted))
-
-        val params = LinearLayout.LayoutParams(
-            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-        )
-        params.setMargins(dp(4), dp(4), dp(4), dp(4))
-        content.addView(box, params)
-    }
-
+    // PAGE ROUTER
     private fun renderPage() {
         content.removeAllViews()
 
@@ -262,7 +297,9 @@ val scroll = ScrollView(this).apply {
         }
     }
 
+    // HOME
     private fun homePage() {
+
         addTitle(
             tr("COMMAND CENTER", "اصلي کنټرول"),
             tr("Detector system overview", "د کشف‌کوونکي عمومي وضعیت")
@@ -270,249 +307,649 @@ val scroll = ScrollView(this).apply {
 
         card(
             tr("SYSTEM STATUS", "د سیستم وضعیت"),
-            tr("APP READY  •  HARDWARE NOT CONNECTED",
-                "اپلیکیشن چمتو دی • هارډویر لا نه دی نښلول شوی")
-        )
-
-        card(
-            tr("AI INTELLIGENCE", "مصنوعي ځیرکتیا"),
-            tr("Analysis interface prepared. Real sensor data is required.",
-                "د تحلیل برخه چمتو ده؛ واقعي سنسر معلوماتو ته اړتیا لري.")
+            if (isConnected)
+                "ESP32-S3 CONNECTED"
+            else
+                tr(
+                    "APP READY • HARDWARE NOT CONNECTED",
+                    "اپلیکیشن چمتو دی • هارډویر نه دی نښلول شوی"
+                )
         )
 
         card(
             tr("DETECTOR PLATFORM", "د کشف‌کوونکي سیستم"),
-            "ESP32-S3  |  PI Technology  |  Search Coil"
+            "ESP32-S3 | PI TECHNOLOGY | SEARCH COIL"
+        )
+
+        card(
+            tr("AI INTELLIGENCE", "مصنوعي ځیرکتیا"),
+            tr(
+                "Analysis interface prepared. Real sensor data required.",
+                "د تحلیل برخه چمتو ده؛ واقعي سنسر معلوماتو ته اړتیا لري."
+            )
         )
 
         card(
             tr("QUICK ACCESS", "چټک لاسرسی"),
-            tr("Open Scan for signal interface or AI for analysis.",
-                "د سیګنال لپاره Scan او د تحلیل لپاره AI خلاص کړئ.")
+            tr(
+                "Use Scan to connect the detector.",
+                "د کشف‌کوونکي د اتصال لپاره Scan وکاروئ."
+            )
         )
     }
 
-   private val BLE_PERMISSION_CODE = 1001
+    // PERMISSIONS
+    private fun hasBlePermissions(): Boolean {
 
-private fun startBleScan() {
+        return if (Build.VERSION.SDK_INT >= 31) {
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val permissions = arrayOf(
-            Manifest.permission.BLUETOOTH_SCAN,
-            Manifest.permission.BLUETOOTH_CONNECT
-        )
+            checkSelfPermission(
+                Manifest.permission.BLUETOOTH_SCAN
+            ) == PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
 
-        val missing = permissions.filter {
-            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        } else if (Build.VERSION.SDK_INT >= 23) {
+
+            checkSelfPermission(
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+
+        } else {
+            true
         }
+    }
 
-        if (missing.isNotEmpty()) {
+    private fun requestBlePermissions() {
+
+        if (Build.VERSION.SDK_INT >= 31) {
+
             requestPermissions(
-                missing.toTypedArray(),
+                arrayOf(
+                    Manifest.permission.BLUETOOTH_SCAN,
+                    Manifest.permission.BLUETOOTH_CONNECT
+                ),
                 BLE_PERMISSION_CODE
             )
+
+        } else if (Build.VERSION.SDK_INT >= 23) {
+
+            requestPermissions(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                ),
+                BLE_PERMISSION_CODE
+            )
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(
+            requestCode,
+            permissions,
+            grantResults
+        )
+
+        if (requestCode == BLE_PERMISSION_CODE) {
+
+            if (grantResults.isNotEmpty() &&
+                grantResults.all {
+                    it == PackageManager.PERMISSION_GRANTED
+                }
+            ) {
+                startBleScan()
+            } else {
+                Toast.makeText(
+                    this,
+                    "Bluetooth permission denied",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    // BLE SCANNING
+    private val scanCallback = object : ScanCallback() {
+
+        override fun onScanResult(
+            callbackType: Int,
+            result: ScanResult
+        ) {
+
+            val device = result.device
+
+            if (foundDevices.none {
+                    it.address == device.address
+                }
+            ) {
+
+                foundDevices.add(device)
+
+                runOnUiThread {
+                    if (currentPage == "Scan") {
+                        renderPage()
+                    }
+                }
+            }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+
+            isScanning = false
+
+            runOnUiThread {
+                Toast.makeText(
+                    this@MainActivity,
+                    "BLE scan failed: $errorCode",
+                    Toast.LENGTH_LONG
+                ).show()
+
+                renderPage()
+            }
+        }
+    }
+
+    private fun startBleScan() {
+
+        if (!hasBlePermissions()) {
+            requestBlePermissions()
             return
         }
-    }
 
-    if (bluetoothAdapter == null) {
-        Toast.makeText(this, "Bluetooth not supported", Toast.LENGTH_LONG).show()
-        return
-    }
+        try {
 
-    if (!bluetoothAdapter.isEnabled) {
-        Toast.makeText(this, "Please turn on Bluetooth", Toast.LENGTH_LONG).show()
-        return
-    }
+            if (bluetoothAdapter == null) {
+                Toast.makeText(
+                    this,
+                    "Bluetooth not supported",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
 
-    bleScanner = bluetoothAdapter.bluetoothLeScanner
+            if (!bluetoothAdapter.isEnabled) {
+                Toast.makeText(
+                    this,
+                    "Please turn on Bluetooth",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
 
-    if (bleScanner == null) {
-        Toast.makeText(this, "BLE scanner unavailable", Toast.LENGTH_LONG).show()
-        return
-    }
-
-    foundDevices.clear()
-    isScanning = true
-
-    try {
-        bleScanner?.startScan(scanCallback)
-
-        Toast.makeText(
-            this,
-            "Searching for BLE devices...",
-            Toast.LENGTH_SHORT
-        ).show()
-
-        scanHandler.postDelayed({
             stopBleScan()
-        }, 10000)
 
-    } catch (e: SecurityException) {
-        isScanning = false
-        Toast.makeText(this, "Bluetooth permission required", Toast.LENGTH_LONG).show()
-    }
-}
+            bleScanner = bluetoothAdapter.bluetoothLeScanner
 
-private fun stopBleScan() {
-    if (!isScanning) return
+            if (bleScanner == null) {
+                Toast.makeText(
+                    this,
+                    "BLE scanner unavailable",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
 
-    try {
-        bleScanner?.stopScan(scanCallback)
-    } catch (_: SecurityException) {
-    }
+            foundDevices.clear()
+            isScanning = true
+            renderPage()
 
-    isScanning = false
-}
+            bleScanner?.startScan(scanCallback)
 
-private fun scanPage() {
-    addTitle(
-        tr("LIVE SCAN", "ژوندی سکن"),
-        tr("ESP32-S3 Bluetooth connection", "د ESP32-S3 بلوتوث اتصال")
-    )
-
-    card(
-        tr("DETECTOR CONNECTION", "د کشف‌کوونکي اتصال"),
-        tr("BLE READY • NOT CONNECTED",
-            "BLE چمتو دی • لا نه دی نښلول شوی")
-    )
-
-    val startButton = Button(this).apply {
-        text = tr("START BLE SCAN", "د بلوتوث لټون پیل کړه")
-        setOnClickListener {
-            startBleScan()
-        }
-    }
-    content.addView(startButton)
-
-    val stopButton = Button(this).apply {
-        text = tr("STOP SCAN", "لټون بند کړه")
-        setOnClickListener {
-            stopBleScan()
             Toast.makeText(
-                this@MainActivity,
-                "Scan stopped",
+                this,
+                "Searching for BLE devices...",
                 Toast.LENGTH_SHORT
+            ).show()
+
+            scanHandler.postDelayed({
+                stopBleScan()
+                if (currentPage == "Scan") renderPage()
+            }, 12000)
+
+        } catch (e: SecurityException) {
+
+            isScanning = false
+
+            Toast.makeText(
+                this,
+                "Bluetooth permission required",
+                Toast.LENGTH_LONG
+            ).show()
+
+        } catch (e: Exception) {
+
+            isScanning = false
+
+            Toast.makeText(
+                this,
+                "BLE error: ${e.message}",
+                Toast.LENGTH_LONG
             ).show()
         }
     }
-    content.addView(stopButton)
 
-    space(12)
+    private fun stopBleScan() {
 
-    card(
-        tr("FOUND DEVICES", "پیدا شوي وسایل"),
-        if (foundDevices.isEmpty())
-            tr("No devices found yet.", "تر اوسه کوم وسیله نه ده پیدا شوې.")
-        else
-            tr("Devices found: ", "پیدا شوي وسایل: ") + foundDevices.size
-    )
+        scanHandler.removeCallbacksAndMessages(null)
 
-    for (device in foundDevices) {
-        val name = try {
-            device.name ?: "Unknown BLE Device"
-        } catch (_: SecurityException) {
-            "BLE Device"
+        if (!isScanning) return
+
+        try {
+            bleScanner?.stopScan(scanCallback)
+        } catch (_: Exception) {
         }
 
-        card(name, device.address)
+        isScanning = false
     }
 
-    card(
-        tr("IMPORTANT", "مهم"),
-        tr("BLE scanning only. Real detector data is not connected yet.",
-            "یوازې د BLE لټون دی؛ د کشف‌کوونکي واقعي معلومات لا نه دي نښلول شوي.")
-    )
-}
+    // GATT CONNECTION
+    private val gattCallback = object : BluetoothGattCallback() {
 
-    private fun aiPage() {
+        override fun onConnectionStateChange(
+            gatt: BluetoothGatt,
+            status: Int,
+            newState: Int
+        ) {
+
+            if (status == BluetoothGatt.GATT_SUCCESS &&
+                newState == BluetoothProfile.STATE_CONNECTED
+            ) {
+
+                connectedGatt = gatt
+                isConnected = true
+                isConnecting = false
+                deviceStatus = "CONNECTED - DISCOVERING SERVICES"
+
+                runOnUiThread {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "ESP32 connected",
+                        Toast.LENGTH_SHORT
+                    ).show()
+
+                    if (currentPage == "Scan") renderPage()
+                }
+
+                try {
+                    gatt.discoverServices()
+                } catch (_: SecurityException) {
+                }
+
+            } else {
+
+                isConnected = false
+                isConnecting = false
+                deviceStatus = "DISCONNECTED"
+                dataCharacteristic = null
+
+                try {
+                    gatt.close()
+                } catch (_: Exception) {
+                }
+
+                if (connectedGatt == gatt) {
+                    connectedGatt = null
+                }
+
+                runOnUiThread {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "BLE disconnected",
+                        Toast.LENGTH_SHORT
+                    ).show()
+
+                    if (currentPage == "Scan") renderPage()
+                }
+            }
+        }
+
+        override fun onServicesDiscovered(
+            gatt: BluetoothGatt,
+            status: Int
+        ) {
+
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                deviceStatus = "SERVICE DISCOVERY FAILED"
+                return
+            }
+
+            val service = gatt.getService(SERVICE_UUID)
+
+            if (service == null) {
+                deviceStatus = "DETECTOR SERVICE NOT FOUND"
+                runOnUiThread { renderPage() }
+                return
+            }
+
+            val characteristic =
+                service.getCharacteristic(CHARACTERISTIC_UUID)
+
+            if (characteristic == null) {
+                deviceStatus = "DATA CHARACTERISTIC NOT FOUND"
+                runOnUiThread { renderPage() }
+                return
+            }
+
+            dataCharacteristic = characteristic
+
+            try {
+
+                val notificationEnabled =
+                    gatt.setCharacteristicNotification(
+                        characteristic,
+                        true
+                    )
+
+                val descriptor =
+                    characteristic.getDescriptor(CCCD_UUID)
+
+                if (notificationEnabled && descriptor != null) {
+
+                    descriptor.value =
+                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+
+                    gatt.writeDescriptor(descriptor)
+
+                    deviceStatus = "CONNECTED - DATA READY"
+
+                } else {
+                    deviceStatus = "CONNECTED - NOTIFICATION UNAVAILABLE"
+                }
+
+            } catch (_: Exception) {
+                deviceStatus = "CONNECTED - CONFIGURATION ERROR"
+            }
+
+            runOnUiThread {
+                if (currentPage == "Scan") renderPage()
+            }
+        }
+
+        @Deprecated("Deprecated in Android API")
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic
+        ) {
+
+            if (characteristic.uuid == CHARACTERISTIC_UUID) {
+
+                val value = characteristic.value
+                val received = String(value, Charsets.UTF_8)
+
+                runOnUiThread {
+                    sensorData = received
+                    currentSignal = received
+
+                    if (currentPage == "Scan" ||
+                        currentPage == "AI"
+                    ) {
+                        renderPage()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun connectToDevice(device: BluetoothDevice) {
+
+        if (!hasBlePermissions()) {
+            requestBlePermissions()
+            return
+        }
+
+        try {
+
+            stopBleScan()
+
+            connectedGatt?.disconnect()
+            connectedGatt?.close()
+            connectedGatt = null
+
+            isConnected = false
+            isConnecting = true
+            deviceStatus = "CONNECTING"
+
+            renderPage()
+
+            connectedGatt = device.connectGatt(
+                this,
+                false,
+                gattCallback,
+                BluetoothDevice.TRANSPORT_LE
+            )
+
+            if (connectedGatt == null) {
+                isConnecting = false
+                deviceStatus = "CONNECTION FAILED"
+                renderPage()
+            }
+
+        } catch (e: SecurityException) {
+
+            isConnecting = false
+            deviceStatus = "PERMISSION ERROR"
+
+            Toast.makeText(
+                this,
+                "Bluetooth permission required",
+                Toast.LENGTH_LONG
+            ).show()
+
+        } catch (e: Exception) {
+
+            isConnecting = false
+            deviceStatus = "CONNECTION ERROR"
+            renderPage()
+        }
+    }
+
+    private fun disconnectDevice() {
+
+        try {
+            connectedGatt?.disconnect()
+        } catch (_: Exception) {
+        }
+
+        isConnected = false
+        isConnecting = false
+        deviceStatus = "DISCONNECTED"
+        sensorData = "WAITING FOR SENSOR DATA"
+        currentSignal = "--"
+
+        renderPage()
+    }
+
+    // SCAN PAGE
+    private fun scanPage() {
+
         addTitle(
-            tr("AI ANALYSIS CENTER", "د مصنوعي ځیرکتیا د تحلیل مرکز"),
-            tr("Intelligent mineral and target analysis",
-                "د منرالونو او هدفونو هوښیار تحلیل")
+            tr("LIVE SCAN", "ژوندی سکن"),
+            tr(
+                "ESP32-S3 Bluetooth connection",
+                "د ESP32-S3 بلوتوث اتصال"
+            )
+        )
+
+        val status = when {
+            isConnected -> "CONNECTED"
+            isConnecting -> "CONNECTING..."
+            else -> "NOT CONNECTED"
+        }
+
+        card(
+            tr("DETECTOR CONNECTION", "د کشف‌کوونکي اتصال"),
+            "$status\n$deviceStatus"
+        )
+
+        addButton(
+            tr("START BLE SCAN", "د بلوتوث لټون پیل کړه")
+        ) {
+            startBleScan()
+        }
+
+        addButton(
+            tr("STOP SCAN", "لټون بند کړه")
+        ) {
+            stopBleScan()
+            renderPage()
+        }
+
+        if (isConnected || isConnecting) {
+
+            addButton(
+                tr("DISCONNECT DEVICE", "وسیله جلا کړه")
+            ) {
+                disconnectDevice()
+            }
+        }
+
+        space(10)
+
+        card(
+            tr("FOUND DEVICES", "پیدا شوي وسایل"),
+            if (foundDevices.isEmpty()) {
+                tr(
+                    "No devices found yet.",
+                    "تر اوسه کومه وسیله نه ده پیدا شوې."
+                )
+            } else {
+                tr("Devices found: ", "پیدا شوي وسایل: ") +
+                    foundDevices.size
+            }
+        )
+
+        for (device in foundDevices) {
+
+            val name = try {
+                device.name ?: "Unknown BLE Device"
+            } catch (_: Exception) {
+                "BLE Device"
+            }
+
+            val deviceCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = background(panel)
+            }
+
+            deviceCard.addView(text(name, 15f, gold, true))
+            deviceCard.addView(text(device.address, 11f, muted))
+
+            val button = Button(this).apply {
+                text = tr("CONNECT", "وصل کړه")
+                setOnClickListener {
+                    connectToDevice(device)
+                }
+            }
+
+            deviceCard.addView(button)
+
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            params.bottomMargin = dp(10)
+
+            content.addView(deviceCard, params)
+        }
+
+        card(
+            tr("LIVE SENSOR DATA", "ژوندي سنسر معلومات"),
+            sensorData
+        )
+
+        card(
+            tr("IMPORTANT", "مهم"),
+            tr(
+                "BLE connection is prepared. ESP32 firmware must use the same UUIDs and data format.",
+                "د BLE اتصال چمتو شوی؛ د ESP32 پروګرام باید همدا UUID او د معلوماتو بڼه وکاروي."
+            )
+        )
+    }
+
+    // AI PAGE
+    private fun aiPage() {
+
+        addTitle(
+            tr("AI ANALYSIS CENTER", "د AI تحلیل مرکز"),
+            tr(
+                "Mineral and target analysis",
+                "د منرالونو او هدفونو تحلیل"
+            )
         )
 
         card(
             tr("AI ENGINE STATUS", "د AI انجن وضعیت"),
-            tr("INTERFACE READY • MODEL NOT CONNECTED",
-                "انټرفېس چمتو دی • AI ماډل لا نه دی نښلول شوی")
-        )
-
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        content.addView(row)
-
-        val m1 = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = background(panel)
-            addView(text("01", 11f, muted))
-            addView(text(tr("Signal", "سیګنال"), 13f, white, true))
-            addView(text(tr("Pending", "انتظار"), 11f, gold))
-        }
-        val m2 = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = background(panel)
-            addView(text("02", 11f, muted))
-            addView(text(tr("Mineral", "منرال"), 13f, white, true))
-            addView(text(tr("Pending", "انتظار"), 11f, gold))
-        }
-
-        row.addView(m1, LinearLayout.LayoutParams(0, dp(95), 1f))
-        row.addView(m2, LinearLayout.LayoutParams(0, dp(95), 1f))
-        space(12)
-
-        card(
-            tr("01  SIGNAL PATTERN ANALYSIS", "۰۱  د سیګنال بڼې تحلیل"),
-            tr("Future analysis of pulse response, signal decay and waveform characteristics.",
-                "په راتلونکي کې د پلس ځواب، د سیګنال کمېدو او څپې بڼه تحلیلوي.")
+            tr(
+                "INTERFACE READY • MODEL NOT CONNECTED",
+                "انټرفېس چمتو دی • AI ماډل نه دی نښلول شوی"
+            )
         )
 
         card(
-            tr("02  PRECIOUS METAL CLASSIFICATION", "۰۲  د قیمتي فلزاتو پېژندنه"),
-            tr("Gold, silver and other metal classification using validated sensor data.",
-                "د ازمویل شوو سنسر معلوماتو له لارې د سرو زرو، سپینو زرو او نورو فلزاتو پېژندنه.")
+            tr("SENSOR INPUT", "د سنسر معلومات"),
+            if (isConnected) sensorData
+            else tr(
+                "Waiting for hardware connection",
+                "د هارډویر اتصال ته انتظار"
+            )
         )
 
         card(
-            tr("03  GROUND MINERAL ANALYSIS", "۰۳  د ځمکې د منرالونو تحلیل"),
-            tr("Future evaluation of soil response and mineral interference.",
-                "د خاورې د غبرګون او د منرالونو د مداخلې راتلونکی تحلیل.")
+            tr("SIGNAL PATTERN ANALYSIS", "د سیګنال تحلیل"),
+            tr(
+                "Signal analysis will require calibrated sensor measurements.",
+                "د سیګنال تحلیل لپاره کالیبره شوي سنسر معلومات اړین دي."
+            )
         )
 
         card(
-            tr("04  DEPTH & SIZE ESTIMATION", "۰۴  د ژوروالي او اندازې اټکل"),
-            tr("Requires coil calibration, real measurements and verified test targets.",
-                "د کویل کالیبراسیون، واقعي اندازه‌ګیري او ازمویل شوو هدفونو ته اړتیا لري.")
+            tr("PRECIOUS METAL CLASSIFICATION", "د قیمتي فلزاتو پېژندنه"),
+            tr(
+                "Gold and other metals require a validated analysis model.",
+                "د سرو زرو او نورو فلزاتو لپاره ازمویل شوی تحلیل ماډل اړین دی."
+            )
         )
 
         card(
-            tr("05  3D GROUND MAPPING", "۰۵  د ځمکې درې‌بعدي نقشه"),
-            tr("Planned mapping from multiple calibrated scan measurements.",
-                "د څو کالیبره شوو سکنونو له معلوماتو څخه راتلونکې نقشه.")
+            tr("GROUND MINERAL ANALYSIS", "د ځمکې منرالونو تحلیل"),
+            tr(
+                "Soil response analysis is planned.",
+                "د خاورې د غبرګون تحلیل پلان شوی دی."
+            )
+        )
+
+        card(
+            tr("DEPTH & SIZE ESTIMATION", "د ژوروالي او اندازې اټکل"),
+            tr(
+                "Requires coil calibration and real measurements.",
+                "د کویل کالیبراسیون او واقعي اندازه‌ګیرۍ ته اړتیا لري."
+            )
         )
 
         card(
             tr("ANALYSIS RESULT", "د تحلیل پایله"),
-            tr("WAITING FOR REAL SENSOR DATA. No mineral has been detected.",
-                "د واقعي سنسر معلوماتو ته انتظار. تر اوسه هېڅ منرال نه دی کشف شوی.")
+            tr(
+                "NO VERIFIED DETECTION. Waiting for real sensor data.",
+                "تایید شوی کشف نشته؛ واقعي سنسر معلوماتو ته انتظار."
+            )
         )
-
-        val note = text(
-            tr("AI analysis will become active after hardware integration and model validation.",
-                "د هارډویر له اتصال او د AI ماډل له ازموینې وروسته به تحلیل فعال شي."),
-            12f, green
-        )
-        content.addView(note)
     }
 
+    // MINERALS PAGE
     private fun mineralsPage() {
+
         addTitle(
             tr("MINERAL LIBRARY", "د منرالونو کتابتون"),
-            tr("Target categories for future analysis",
-                "د راتلونکي تحلیل لپاره د هدفونو ډولونه")
+            tr(
+                "Target categories",
+                "د هدفونو ډولونه"
+            )
         )
 
         val minerals = listOf(
@@ -529,62 +966,81 @@ private fun scanPage() {
         )
 
         for ((en, ps) in minerals) {
+
             card(
                 if (pashto) ps else en,
-                tr("Classification data will be added after testing.",
-                    "د پېژندنې معلومات به له ازموینې وروسته ورزیات شي.")
+                tr(
+                    "Classification requires validated test data.",
+                    "د پېژندنې لپاره ازمویل شوو معلوماتو ته اړتیا ده."
+                )
             )
         }
     }
 
+    // HISTORY PAGE
     private fun historyPage() {
+
         addTitle(
             tr("SCAN HISTORY", "د سکن تاریخچه"),
-            tr("Previous analysis records", "د پخوانیو تحلیلونو ریکارډونه")
+            tr(
+                "Previous analysis records",
+                "د پخوانیو تحلیلونو ریکارډونه"
+            )
         )
 
         card(
             tr("NO SCAN RECORDS", "د سکن ریکارډ نشته"),
-            tr("History will appear after real scans are performed.",
-                "د واقعي سکنونو له ترسره کېدو وروسته به تاریخچه ښکاره شي.")
+            tr(
+                "History storage will be implemented with real scan records.",
+                "د واقعي سکنونو له ثبت سره به تاریخچه فعاله شي."
+            )
         )
     }
 
+    // SETTINGS PAGE
     private fun settingsPage() {
+
         addTitle(
             tr("SYSTEM SETTINGS", "د سیستم تنظیمات"),
-            tr("Application configuration", "د اپلیکیشن تنظیمات")
+            tr(
+                "Application configuration",
+                "د اپلیکیشن تنظیمات"
+            )
         )
 
         card(
             tr("LANGUAGE", "ژبه"),
-            tr("Current language: ", "اوسنۍ ژبه: ") +
-                if (pashto) "پښتو" else "English"
+            if (pashto) "پښتو" else "English"
         )
 
-        val languageButton = Button(this).apply {
-            text = tr("Switch to Pashto", "English ته واوړئ")
-            setOnClickListener {
-                pashto = !pashto
-                showApp()
-            }
+        addButton(
+            tr("CHANGE LANGUAGE", "ژبه بدله کړه")
+        ) {
+            pashto = !pashto
+            showApp()
         }
-        content.addView(languageButton)
 
         card(
             tr("HARDWARE PLATFORM", "د هارډویر سیستم"),
-            "ESP32-S3 DevKitC • PI Detector • DD / Search Coil"
+            "ESP32-S3 DevKitC\nPI Detector\nSearch Coil"
+        )
+
+        card(
+            tr("BLUETOOTH MODE", "د بلوتوث ډول"),
+            "Bluetooth Low Energy (BLE)"
         )
 
         card(
             tr("APPLICATION VERSION", "د اپلیکیشن نسخه"),
-            "GOLD AI DETECTOR 1.0"
+            "GOLD AI DETECTOR 2.0"
         )
 
         card(
             tr("ABOUT", "په اړه"),
-            tr("This application is being developed for a future real mineral detector.",
-                "دا اپلیکیشن د راتلونکي واقعي منرال کشف‌کوونکي لپاره جوړېږي.")
+            tr(
+                "Developed for a future real mineral detector.",
+                "د راتلونکي واقعي منرال کشف‌کوونکي لپاره جوړ شوی."
+            )
         )
     }
 }
