@@ -276,7 +276,7 @@ class MainActivity : Activity() {
         root.addView(navScroll)
 
         val scroll = ScrollView(this).apply {
-            fillViewport = true
+            isFillViewport = true
         }
 
         content = LinearLayout(this).apply {
