@@ -475,6 +475,7 @@ class MainActivity : Activity() {
             tr("3D GROUND VISUALIZATION", "د ځمکې درې بعدي لید"),
             "GROUND MAPPING PREVIEW"
         ) {
+            
             val preview = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
