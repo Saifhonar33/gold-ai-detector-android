@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ag_gold">#D4AF37</color>
+    <color name="ag_gold_light">#F3DC8B</color>
+    <color name="ag_gold_dark">#9C7A1E</color>
+    <color name="ag_titanium">#9AA0A6</color>
+    <color name="ag_titanium_light">#E3E6E8</color>
+    <color name="ag_titanium_dark">#2A2E33</color>
+    <color name="ag_graphite">#121316</color>
+</resources>
