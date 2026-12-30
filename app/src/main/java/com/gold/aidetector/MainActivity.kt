@@ -79,6 +79,7 @@ class MainActivity : Activity() {
     private var lastAlarmAtMs = 0L
 
     private var pashto = false
+    private var currentSection = "DASHBOARD"
 
     // BLUETOOTH LOW ENERGY
     private val bluetoothManager by lazy {
@@ -119,6 +120,7 @@ class MainActivity : Activity() {
                     val address = result.device.address
                     if (foundDevices.none { safeAddress(it) == address }) {
                         foundDevices.add(result.device)
+                        if (currentSection == "DEVICE") renderPage()
                     }
                 } catch (_: SecurityException) {
                     scanError = "Bluetooth permission required"
@@ -348,6 +350,16 @@ class MainActivity : Activity() {
         }
     }
 
+    @Deprecated("Deprecated in Android API; retained for compatibility")
+    override fun onBackPressed() {
+        if (currentSection != "DASHBOARD") {
+            currentSection = "DASHBOARD"
+            renderPage()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
     override fun onDestroy() {
         stopBleScan()
         try {
@@ -364,7 +376,7 @@ class MainActivity : Activity() {
 
     private fun tr(en: String, ps: String): String = if (pashto) ps else en
 
-    // SINGLE-PAGE DASHBOARD: all seven modules are stacked in one scrollable workspace.
+    // DASHBOARD + INDIVIDUAL MODULE PAGES
     private fun renderPage() {
         telemetryViews.clear()
         sectionAnchors.clear()
@@ -379,7 +391,7 @@ class MainActivity : Activity() {
         }
         header.addView(label("AFGHAN GOLD", 21f, platinum, true))
         header.addView(
-            label("AI DETECTOR  /  TITANIUM FUTURISTIC", 10f, electricCyan, true).apply {
+            label("AI DETECTOR  /  TITANIUM PREMIUM", 10f, electricCyan, true).apply {
                 setPadding(0, dp(3), 0, dp(8))
             }
         )
@@ -403,27 +415,39 @@ class MainActivity : Activity() {
         }
         scroll.addView(content)
         dashboardScroll = scroll
-        root.addView(
-            scroll,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-            )
-        )
+        root.addView(scroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
         setContentView(root)
         updateStatus()
 
-        // Live spectrum and compact module launcher stay above the existing single-page workspace.
-        addDigitalSpectrumPanel()
-        addModuleGrid()
+        if (currentSection == "DASHBOARD") {
+            // Main page contains only the live spectrum and the nine module buttons.
+            addDigitalSpectrumPanel()
+            addModuleGrid()
+            return
+        }
 
-        // The user requested every module on the same page, not separate navigation pages.
-        homePage()
-        scanPage()
-        aiPage()
-        groundPage()
-        mineralsPage()
-        historyPage()
-        settingsPage()
+        fullButton("← BACK TO MAIN MENU") {
+            currentSection = "DASHBOARD"
+            renderPage()
+        }
+
+        when (currentSection) {
+            "DETECTOR" -> homePage()
+            "SCAN" -> scanPage()
+            "AI" -> aiPage()
+            "GROUND" -> groundPage()
+            "MINERALS" -> mineralsPage()
+            "HISTORY" -> historyPage()
+            "SETTINGS" -> settingsPage()
+            "DEVICE" -> devicePage()
+            "CALIBRATION" -> calibrationPage()
+            else -> {
+                currentSection = "DASHBOARD"
+                renderPage()
+            }
+        }
     }
 
     private fun addDigitalSpectrumPanel() {
@@ -449,9 +473,9 @@ class MainActivity : Activity() {
     private fun addModuleGrid() {
         panel("DETECTOR MODULES", "NINE QUICK ACCESS CONTROLS") {
             val rows = listOf(
-                listOf("HOME" to "HOME", "SCAN" to "SCAN", "AI ANALYSIS" to "AI"),
+                listOf("DETECTOR" to "DETECTOR", "LIVE SCAN" to "SCAN", "AI ANALYSIS" to "AI"),
                 listOf("3D GROUND" to "GROUND", "MINERALS" to "MINERALS", "HISTORY" to "HISTORY"),
-                listOf("SETTINGS" to "SETTINGS", "DEVICE CONNECT" to "SCAN", "CALIBRATION" to "CALIBRATION")
+                listOf("SETTINGS" to "SETTINGS", "DEVICE CONNECT" to "DEVICE", "CALIBRATION" to "CALIBRATION")
             )
             rows.forEach { items ->
                 val row = LinearLayout(this@MainActivity).apply {
@@ -479,20 +503,8 @@ class MainActivity : Activity() {
     }
 
     private fun navigateToSection(key: String) {
-        if (key == "CALIBRATION") {
-            val anchor = sectionAnchors["SCAN"]
-            if (anchor != null) {
-                dashboardScroll?.post { dashboardScroll?.smoothScrollTo(0, anchor.top) }
-            }
-            toast("Calibration requires a connected sensor and measured coil baseline. No calibration has been applied yet.")
-            return
-        }
-        val anchor = sectionAnchors[key]
-        if (anchor == null) {
-            toast("Section is loading. Please try again.")
-            return
-        }
-        dashboardScroll?.post { dashboardScroll?.smoothScrollTo(0, anchor.top) }
+        currentSection = key
+        renderPage()
     }
 
     private fun isElevatedStableSignal(signal: Int, noise: Int, stability: Int): Boolean {
@@ -506,13 +518,11 @@ class MainActivity : Activity() {
         val now = System.currentTimeMillis()
         if (now - lastAlarmAtMs < 850L) return
         lastAlarmAtMs = now
-        val delta = (signal - noise).coerceAtLeast(0)
-        val volume = ((delta.toFloat() / signal.coerceAtLeast(1)) * 100f)
-            .toInt().coerceIn(20, 100)
         try {
-            val tone = alarmToneGenerator ?: ToneGenerator(AudioManager.STREAM_ALARM, volume)
-    .also { alarmToneGenerator = it }
-tone.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
+            // ToneGenerator has no setVolume() method on Android; use a fixed safe level.
+            val tone = alarmToneGenerator ?: ToneGenerator(AudioManager.STREAM_ALARM, 75)
+                .also { alarmToneGenerator = it }
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
         } catch (_: Exception) {
             // Audio is optional; the live graph remains available without it.
         }
@@ -1065,11 +1075,6 @@ tone.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
             infoText(this,
                 "Controller: ESP32-S3\nProtocol: Nordic UART BLE\nDetection mode: PI\nSensor notifications: ${if (notificationsReady) "ENABLED" else "NOT READY"}")
         }
-        panel("COIL CALIBRATION", "BASELINE SETUP") {
-            infoText(this,
-                "Calibration status: NOT CALIBRATED\nA stable baseline must be measured with the coil away from metal. Calibration is pending; no automatic offset or sensitivity correction is applied.")
-        }
-
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actionButton(controls, "START SEARCH", true) { startBleScan() }
         actionButton(controls, "STOP SEARCH") {
@@ -1127,6 +1132,74 @@ tone.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
         panel(tr("DETECTION STATUS", "د کشف حالت")) {
             infoText(this,
                 "BLE UART notifications and JSON sensor parsing are implemented in this app. Actual readings still require matching ESP32 firmware and connected detector electronics.")
+        }
+    }
+
+    // DEVICE CONNECTION PAGE
+    private fun devicePage() {
+        pageTitle("ESP32-S3 DEVICE CONNECTION", "BLUETOOTH LOW ENERGY / NORDIC UART")
+        panel("CONNECTION OVERVIEW", "LIVE BLUETOOTH STATUS") {
+            infoText(this,
+                "Status: $connectionStatus\nDevice: $connectedDeviceName\nNotifications: ${if (notificationsReady) "READY" else "NOT READY"}\nScanning: $isScanning")
+            val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            actionButton(row, "SEARCH ESP32", true) { startBleScan() }
+            actionButton(row, "STOP SEARCH") { stopBleScan(); renderPage() }
+            addView(row)
+            val disconnectRow = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            actionButton(disconnectRow, "DISCONNECT DEVICE") { disconnectDevice() }
+            addView(disconnectRow)
+        }
+        panel("DISCOVERED BLE DEVICES", "FOUND: ${foundDevices.size}") {
+            if (foundDevices.isEmpty()) {
+                infoText(this, if (isScanning) "Searching… Keep this page open while ESP32 is advertising." else "No devices found. Turn on the ESP32-S3 and press SEARCH ESP32.")
+            } else {
+                foundDevices.toList().forEach { device ->
+                    addView(label("${safeName(device)}\n${safeAddress(device)}", 11f, platinum)
+                        .apply { setPadding(0, dp(8), 0, dp(5)) })
+                    val connect = Button(this@MainActivity).apply {
+                        text = if (connectionStatus == "CONNECTED" && connectedDeviceName == safeName(device)) "CONNECTED" else "CONNECT"
+                        textSize = 10f
+                        isAllCaps = false
+                        setTextColor(bgColor)
+                        background = rounded(champagne, 9, champagne)
+                        setOnClickListener { connectToDevice(device) }
+                    }
+                    addView(connect, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(43)
+                    ).apply { bottomMargin = dp(8) })
+                }
+            }
+        }
+        panel("NORDIC UART PROTOCOL", "ESP32-S3 BLE SERVICE") {
+            infoText(this,
+                "Service: 6E400001-B5A3-F393-E0A9-E50E24DCCA9E\nApp → ESP32 write: 6E400002-B5A3-F393-E0A9-E50E24DCCA9E\nESP32 → App notify: 6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
+        }
+        if (scanError.isNotBlank()) {
+            panel("CONNECTION MESSAGE") { addView(label(scanError, 11f, red)) }
+        }
+    }
+
+    // CALIBRATION PAGE — interface and prerequisites only; no false calibration is applied.
+    private fun calibrationPage() {
+        pageTitle("COIL CALIBRATION", "BASELINE / SENSOR PREPARATION")
+        panel("CALIBRATION STATUS", "CURRENT STATE") {
+            addView(label("NOT CALIBRATED", 17f, champagne, true))
+            infoText(this,
+                "Signal: $sensorSignal\nNoise: $sensorNoise\nStability: $sensorStability\nConnection: $connectionStatus")
+        }
+        panel("BEFORE CALIBRATION", "REQUIRED CONDITIONS") {
+            infoText(this,
+                "1. Connect the ESP32-S3 detector.\n2. Keep the coil away from metal objects.\n3. Keep the coil still on a stable surface.\n4. Wait for valid sensor readings.\n5. A measured baseline and firmware calibration command are required before applying correction.")
+        }
+        panel("CALIBRATION CONTROL", "SAFE STATUS CHECK") {
+            infoText(this,
+                "This screen does not yet change sensor offsets or claim a completed calibration. A real calibration routine must be implemented in the ESP32 firmware first.")
+            val checkRow = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            actionButton(checkRow, "CHECK SENSOR READINESS", true) {
+                val ready = connectionStatus == "CONNECTED" && notificationsReady && sensorSignalValue != null
+                toast(if (ready) "Sensor data is available. Calibration routine is not implemented yet." else "Connect ESP32-S3 and wait for live sensor readings first.")
+            }
+            addView(checkRow)
         }
     }
 
