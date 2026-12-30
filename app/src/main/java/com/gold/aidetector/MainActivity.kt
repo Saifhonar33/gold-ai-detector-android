@@ -61,8 +61,8 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
     private lateinit var statusText: TextView
+    private val telemetryViews = mutableListOf<TextView>()
 
-    private var currentPage = "Home"
     private var pashto = false
 
     // BLUETOOTH LOW ENERGY
@@ -94,10 +94,6 @@ class MainActivity : Activity() {
     private var receivedPackets = 0
     private var sensitivity = 50
 
-    private val pages = listOf(
-        "Home", "Scan", "AI", "3D Ground", "Minerals", "History", "Settings"
-    )
-
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             runOnUiThread {
@@ -106,7 +102,6 @@ class MainActivity : Activity() {
                     if (foundDevices.none { safeAddress(it) == address }) {
                         foundDevices.add(result.device)
                     }
-                    if (currentPage == "Scan") renderPage()
                 } catch (_: SecurityException) {
                     scanError = "Bluetooth permission required"
                 }
@@ -117,7 +112,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 isScanning = false
                 scanError = "BLE scan failed: $errorCode"
-                if (currentPage == "Scan") renderPage()
+                renderPage()
             }
         }
     }
@@ -276,7 +271,7 @@ class MainActivity : Activity() {
                 if (battery in 0..100) sensorBattery = "$battery%"
                 receivedPackets++
                 updateStatus()
-                if (currentPage == "Home" || currentPage == "Scan") renderPage()
+                refreshTelemetryViews()
             }
         } catch (_: Exception) {
             // Ignore malformed lines; never present unvalidated data as a reading.
@@ -327,7 +322,9 @@ class MainActivity : Activity() {
 
     private fun tr(en: String, ps: String): String = if (pashto) ps else en
 
+    // SINGLE-PAGE DASHBOARD: all seven modules are stacked in one scrollable workspace.
     private fun renderPage() {
+        telemetryViews.clear()
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgColor)
@@ -337,67 +334,23 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(15), dp(18), dp(10))
         }
-
         header.addView(label("AFGHAN GOLD", 21f, platinum, true))
         header.addView(
             label("AI DETECTOR  /  TITANIUM PREMIUM", 10f, champagne, true).apply {
                 setPadding(0, dp(3), 0, dp(8))
             }
         )
-
         statusText = label("", 11f, if (connectionStatus == "CONNECTED") green else muted)
         header.addView(statusText)
         root.addView(header)
 
-        val navScroll = HorizontalScrollViewCompat(this)
-        val navRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(10), dp(5), dp(10), dp(9))
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
         }
-
-        pages.forEach { page ->
-            val title = when (page) {
-                "Home" -> tr("HOME", "کور")
-                "Scan" -> tr("SCAN", "سکین")
-                "AI" -> "AI"
-                "3D Ground" -> "3D GROUND"
-                "Minerals" -> tr("MINERALS", "منرالونه")
-                "History" -> tr("HISTORY", "تاریخچه")
-                else -> tr("SETTINGS", "تنظیمات")
-            }
-            val selected = currentPage == page
-            val button = Button(this).apply {
-                text = title
-                textSize = 10f
-                isAllCaps = false
-                minHeight = 0
-                minimumHeight = 0
-                setPadding(dp(9), 0, dp(9), 0)
-                setTextColor(if (selected) bgColor else titanium)
-                background = rounded(
-                    if (selected) champagne else surfaceColor,
-                    9,
-                    if (selected) champagne else lineColor
-                )
-                setOnClickListener {
-                    currentPage = page
-                    renderPage()
-                }
-            }
-            navRow.addView(
-                button,
-                LinearLayout.LayoutParams(dp(88), dp(42)).apply {
-                    setMargins(dp(3), 0, dp(3), 0)
-                }
-            )
-        }
-        navScroll.addView(navRow)
-        root.addView(navScroll)
-
-        val scroll = ScrollView(this).apply { isFillViewport = true }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(15), dp(13), dp(15), dp(24))
+            setPadding(dp(15), dp(13), dp(15), dp(28))
         }
         scroll.addView(content)
         root.addView(
@@ -406,24 +359,22 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             )
         )
-
         setContentView(root)
         updateStatus()
 
-        when (currentPage) {
-            "Home" -> homePage()
-            "Scan" -> scanPage()
-            "AI" -> aiPage()
-            "3D Ground" -> groundPage()
-            "Minerals" -> mineralsPage()
-            "History" -> historyPage()
-            "Settings" -> settingsPage()
-        }
+        // The user requested every module on the same page, not separate navigation pages.
+        homePage()
+        scanPage()
+        aiPage()
+        groundPage()
+        mineralsPage()
+        historyPage()
+        settingsPage()
     }
 
     private fun updateStatus() {
         if (!::statusText.isInitialized) return
-        statusText.text = "● $connectionStatus   |   ESP32-S3   |   Bluetooth LE"
+        statusText.text = "● $connectionStatus   |   ESP32-S3   |   BLE ${if (notificationsReady) "DATA READY" else "UART NOT READY"}"
         statusText.setTextColor(
             if (connectionStatus == "CONNECTED") green else muted
         )
@@ -570,6 +521,23 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun telemetryText(parent: LinearLayout): TextView {
+        val view = label(telemetrySummary(), 11f, platinum).apply {
+            setLineSpacing(dp(3).toFloat(), 1f)
+        }
+        telemetryViews.add(view)
+        parent.addView(view)
+        return view
+    }
+
+    private fun telemetrySummary(): String =
+        "Signal: $sensorSignal\nNoise: $sensorNoise\nStability: $sensorStability\nBattery: $sensorBattery\nPackets: $receivedPackets"
+
+    private fun refreshTelemetryViews() {
+        val summary = telemetrySummary()
+        telemetryViews.forEach { it.text = summary }
+    }
+
     private fun rounded(color: Int, radius: Int, stroke: Int): GradientDrawable {
         return GradientDrawable().apply {
             setColor(color)
@@ -611,13 +579,10 @@ class MainActivity : Activity() {
             tr("LIVE SYSTEM MONITOR", "د سیستم ژوندی څار"),
             "REAL SENSOR TELEMETRY"
         ) {
-            metricRow(this, "SIGNAL", sensorSignal, "No sensor data",
-                "NOISE", sensorNoise, "Not measured")
-            metricRow(this, "STABILITY", sensorStability, "Not measured",
-                "PACKETS", receivedPackets.toString(), "BLE data packets")
+            telemetryText(this)
             addView(label("SIGNAL GRAPH", 9f, champagne, true)
                 .apply { setPadding(0, dp(9), 0, dp(5)) })
-            addView(label(if (receivedPackets > 0) "Live sensor packets are being received." else "Waiting for ESP32 sensor packets.",
+            addView(label("Live graph becomes available after calibrated scan samples are implemented.",
                 10f, muted))
         }
 
@@ -679,43 +644,32 @@ class MainActivity : Activity() {
             val row = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
             }
-            actionButton(row, "OPEN SCAN", true) {
-                currentPage = "Scan"
-                renderPage()
-            }
-            actionButton(row, "AI ANALYSIS") {
-                currentPage = "AI"
-                renderPage()
-            }
+            actionButton(row, "SEARCH ESP32", true) { startBleScan() }
+            actionButton(row, "START DETECTION") { startDetection() }
             addView(row)
             val row2 = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
             }
-            actionButton(row2, "3D GROUND") {
-                currentPage = "3D Ground"
-                renderPage()
-            }
-            actionButton(row2, "HISTORY") {
-                currentPage = "History"
+            actionButton(row2, "STOP & SAVE") { stopDetection(saveRecord = true) }
+            actionButton(row2, "STOP SEARCH") {
+                stopBleScan()
                 renderPage()
             }
             addView(row2)
             val row3 = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
             }
-            actionButton(row3, "MINERALS") {
-                currentPage = "Minerals"
-                renderPage()
-            }
-            actionButton(row3, "SETTINGS") {
-                currentPage = "Settings"
+            actionButton(row3, "DISCONNECT") { disconnectDevice() }
+            actionButton(row3, "LANGUAGE / ژبه") {
+                pashto = !pashto
                 renderPage()
             }
             addView(row3)
         }
 
         panel(tr("SCAN HISTORY", "د سکین تاریخچه")) {
-            infoText(this, "Saved scans: 0\nNo scan reports are stored yet.")
+            val recent = historyDb.getRecords()
+            infoText(this, "Saved scans: ${recent.size}\nLatest saved session: ${recent.firstOrNull()?.time ?: "None yet"}")
         }
 
         panel(tr("SYSTEM INFORMATION", "د سیستم معلومات")) {
@@ -905,6 +859,7 @@ class MainActivity : Activity() {
     private fun startDetection() {
         if (scanActive) return
         receivedPackets = 0
+        refreshTelemetryViews()
         if (sendBleCommand("{\"cmd\":\"start\"}")) {
             scanActive = true
             toast("Detection started")
@@ -958,7 +913,11 @@ class MainActivity : Activity() {
         panel(tr("DISCOVERED DEVICES", "پیدا شوي وسایل"),
             "Devices found: ${foundDevices.size}") {
             if (foundDevices.isEmpty()) {
-                infoText(this, "No devices found. Turn on the ESP32 and start searching.")
+                infoText(this, if (isScanning) {
+                    "Searching for BLE devices… Stop search to refresh the discovered-device list."
+                } else {
+                    "No devices found yet. Turn on the ESP32 and start searching."
+                })
             } else {
                 foundDevices.toList().forEach { device ->
                     val name = safeName(device)
@@ -981,8 +940,8 @@ class MainActivity : Activity() {
         }
 
         panel(tr("LIVE SENSOR MONITOR", "د سنسر ژوندی څار")) {
-            infoText(this,
-                "Signal: $sensorSignal\nNoise: $sensorNoise\nStability: $sensorStability\nBattery: $sensorBattery\nReceived packets: $receivedPackets\nDetection: ${if (scanActive) "RUNNING" else "STOPPED"}")
+            telemetryText(this)
+            infoText(this, "Detection: ${if (scanActive) "RUNNING" else "STOPPED"}")
         }
 
         if (scanError.isNotBlank()) {
