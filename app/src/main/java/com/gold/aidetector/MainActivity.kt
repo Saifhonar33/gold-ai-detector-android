@@ -511,9 +511,8 @@ class MainActivity : Activity() {
             .toInt().coerceIn(20, 100)
         try {
             val tone = alarmToneGenerator ?: ToneGenerator(AudioManager.STREAM_ALARM, volume)
-                .also { alarmToneGenerator = it }
-            tone.setVolume(volume)
-            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
+    .also { alarmToneGenerator = it }
+tone.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
         } catch (_: Exception) {
             // Audio is optional; the live graph remains available without it.
         }
