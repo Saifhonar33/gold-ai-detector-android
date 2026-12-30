@@ -635,7 +635,7 @@ class MainActivity : Activity() {
             tr("3D GROUND VISUALIZATION", "د ځمکې درې بعدي لید"),
             "GROUND MAPPING PREVIEW"
         ) {
-            val preview = LinearLayout(this).apply {
+            val preview = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(12), dp(23), dp(12), dp(23))
@@ -1024,7 +1024,7 @@ class MainActivity : Activity() {
             tr("Subsurface visualization workspace", "د ځمکې لاندې د معلوماتو لید")
         )
         panel("GROUND MODEL", "3D SCAN VISUALIZATION") {
-            val preview = LinearLayout(this).apply {
+            val preview = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(15), dp(35), dp(15), dp(35))
