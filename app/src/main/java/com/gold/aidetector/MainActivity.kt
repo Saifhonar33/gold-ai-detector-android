@@ -23,6 +23,8 @@ import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -36,6 +38,7 @@ import android.widget.Toast
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.ArrayDeque
 import java.util.Locale
 import java.util.UUID
 
@@ -66,6 +69,14 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private lateinit var statusText: TextView
     private val telemetryViews = mutableListOf<TextView>()
+    private val sectionAnchors = mutableMapOf<String, View>()
+    private var dashboardScroll: ScrollView? = null
+    private var spectrumGraph: DigitalSpectrumView? = null
+    private var spectrumStatusText: TextView? = null
+    private val signalSamples = ArrayDeque<Int>()
+    private var signalIsElevated = false
+    private var alarmToneGenerator: ToneGenerator? = null
+    private var lastAlarmAtMs = 0L
 
     private var pashto = false
 
@@ -95,6 +106,9 @@ class MainActivity : Activity() {
     private var sensorSignal = "--"
     private var sensorNoise = "--"
     private var sensorStability = "--"
+    private var sensorSignalValue: Int? = null
+    private var sensorNoiseValue: Int? = null
+    private var sensorStabilityValue: Int? = null
     private var receivedPackets = 0
     private var sensitivity = 50
 
@@ -145,6 +159,17 @@ class MainActivity : Activity() {
                     txCharacteristic = null
                     notificationsReady = false
                     scanActive = false
+                    signalSamples.clear()
+                    signalIsElevated = false
+                    sensorSignalValue = null
+                    sensorNoiseValue = null
+                    sensorStabilityValue = null
+                    sensorSignal = "--"
+                    sensorNoise = "--"
+                    sensorStability = "--"
+                    spectrumGraph?.setLiveSamples(emptyList(), false)
+                    spectrumStatusText?.text = "WAITING FOR ESP32-S3 SENSOR DATA"
+                    spectrumStatusText?.setTextColor(muted)
                     connectionStatus = "DISCONNECTED"
                     connectedDeviceName = "Not connected"
                     try { gatt.close() } catch (_: Exception) { }
@@ -272,10 +297,21 @@ class MainActivity : Activity() {
                 sensorSignal = signal.toString()
                 sensorNoise = noise.toString()
                 sensorStability = stability.toString()
+                sensorSignalValue = signal
+                sensorNoiseValue = noise
+                sensorStabilityValue = stability
+                signalSamples.addLast(signal)
+                while (signalSamples.size > 48) signalSamples.removeFirst()
+                signalIsElevated = isElevatedStableSignal(signal, noise, stability)
                 if (battery in 0..100) sensorBattery = "$battery%"
                 receivedPackets++
                 updateStatus()
                 refreshTelemetryViews()
+                spectrumGraph?.setLiveSamples(signalSamples.toList(), signalIsElevated)
+                spectrumStatusText?.text = if (signalIsElevated)
+                    "ELEVATED STABLE SIGNAL • CHECK TARGET" else "LIVE SENSOR SIGNAL • NORMAL RANGE"
+                spectrumStatusText?.setTextColor(if (signalIsElevated) red else muted)
+                updateSignalAlarm(signal, noise, stability)
             }
         } catch (_: Exception) {
             // Ignore malformed lines; never present unvalidated data as a reading.
@@ -321,6 +357,8 @@ class MainActivity : Activity() {
         }
         bluetoothGatt = null
         historyDb.close()
+        try { alarmToneGenerator?.release() } catch (_: Exception) { }
+        alarmToneGenerator = null
         super.onDestroy()
     }
 
@@ -329,6 +367,7 @@ class MainActivity : Activity() {
     // SINGLE-PAGE DASHBOARD: all seven modules are stacked in one scrollable workspace.
     private fun renderPage() {
         telemetryViews.clear()
+        sectionAnchors.clear()
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgColor)
@@ -363,6 +402,7 @@ class MainActivity : Activity() {
             setPadding(dp(15), dp(13), dp(15), dp(28))
         }
         scroll.addView(content)
+        dashboardScroll = scroll
         root.addView(
             scroll,
             LinearLayout.LayoutParams(
@@ -372,6 +412,10 @@ class MainActivity : Activity() {
         setContentView(root)
         updateStatus()
 
+        // Live spectrum and compact module launcher stay above the existing single-page workspace.
+        addDigitalSpectrumPanel()
+        addModuleGrid()
+
         // The user requested every module on the same page, not separate navigation pages.
         homePage()
         scanPage()
@@ -380,6 +424,99 @@ class MainActivity : Activity() {
         mineralsPage()
         historyPage()
         settingsPage()
+    }
+
+    private fun addDigitalSpectrumPanel() {
+        panel("DIGITAL SPECTRUM", "LIVE SIGNAL • REAL ESP32-S3 DATA") {
+            val graph = DigitalSpectrumView(this@MainActivity)
+            spectrumGraph = graph
+            graph.setLiveSamples(signalSamples.toList(), signalIsElevated)
+            addView(graph, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(132)
+            ))
+            spectrumStatusText = label(
+                if (sensorSignalValue == null) "WAITING FOR ESP32-S3 SENSOR DATA"
+                else if (signalIsElevated) "ELEVATED STABLE SIGNAL • CHECK TARGET"
+                else "LIVE SENSOR SIGNAL • NORMAL RANGE",
+                9f, if (signalIsElevated) red else muted, true
+            ).apply { setPadding(0, dp(7), 0, 0) }
+            addView(spectrumStatusText)
+            addView(label("Red indicates an elevated stable signal only; it does not identify gold.",
+                9f, muted).apply { setPadding(0, dp(3), 0, 0) })
+        }
+    }
+
+    private fun addModuleGrid() {
+        panel("DETECTOR MODULES", "NINE QUICK ACCESS CONTROLS") {
+            val rows = listOf(
+                listOf("HOME" to "HOME", "SCAN" to "SCAN", "AI ANALYSIS" to "AI"),
+                listOf("3D GROUND" to "GROUND", "MINERALS" to "MINERALS", "HISTORY" to "HISTORY"),
+                listOf("SETTINGS" to "SETTINGS", "DEVICE CONNECT" to "SCAN", "CALIBRATION" to "CALIBRATION")
+            )
+            rows.forEach { items ->
+                val row = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                }
+                items.forEach { (caption, target) ->
+                    val button = Button(this@MainActivity).apply {
+                        text = caption
+                        textSize = 9f
+                        isAllCaps = false
+                        minHeight = 0
+                        minimumHeight = 0
+                        setPadding(dp(3), dp(4), dp(3), dp(4))
+                        setTextColor(if (target == "CALIBRATION") champagne else platinum)
+                        background = rounded(surfaceAlt, 10, steelBlue)
+                        setOnClickListener { navigateToSection(target) }
+                    }
+                    row.addView(button, LinearLayout.LayoutParams(
+                        0, dp(58), 1f
+                    ).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) })
+                }
+                addView(row)
+            }
+        }
+    }
+
+    private fun navigateToSection(key: String) {
+        if (key == "CALIBRATION") {
+            val anchor = sectionAnchors["SCAN"]
+            if (anchor != null) {
+                dashboardScroll?.post { dashboardScroll?.smoothScrollTo(0, anchor.top) }
+            }
+            toast("Calibration requires a connected sensor and measured coil baseline. No calibration has been applied yet.")
+            return
+        }
+        val anchor = sectionAnchors[key]
+        if (anchor == null) {
+            toast("Section is loading. Please try again.")
+            return
+        }
+        dashboardScroll?.post { dashboardScroll?.smoothScrollTo(0, anchor.top) }
+    }
+
+    private fun isElevatedStableSignal(signal: Int, noise: Int, stability: Int): Boolean {
+        // Provisional relative threshold; final threshold must be calibrated against real coil data.
+        val margin = maxOf(5, (noise.coerceAtLeast(0) * 0.20).toInt())
+        return signal > noise + margin && stability >= 70
+    }
+
+    private fun updateSignalAlarm(signal: Int, noise: Int, stability: Int) {
+        if (!scanActive || !isElevatedStableSignal(signal, noise, stability)) return
+        val now = System.currentTimeMillis()
+        if (now - lastAlarmAtMs < 850L) return
+        lastAlarmAtMs = now
+        val delta = (signal - noise).coerceAtLeast(0)
+        val volume = ((delta.toFloat() / signal.coerceAtLeast(1)) * 100f)
+            .toInt().coerceIn(20, 100)
+        try {
+            val tone = alarmToneGenerator ?: ToneGenerator(AudioManager.STREAM_ALARM, volume)
+                .also { alarmToneGenerator = it }
+            tone.setVolume(volume)
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
+        } catch (_: Exception) {
+            // Audio is optional; the live graph remains available without it.
+        }
     }
 
     private fun updateStatus() {
@@ -405,7 +542,19 @@ class MainActivity : Activity() {
     }
 
     private fun pageTitle(title: String, subtitle: String) {
-        content.addView(label(title, 20f, platinum, true))
+        val anchor = label(title, 20f, platinum, true)
+        val key = when {
+            title.contains("DETECTOR COMMAND") || title.contains("مرکزي") -> "HOME"
+            title.contains("SCAN HISTORY") || title.contains("تاریخچه") -> "HISTORY"
+            title.contains("ADVANCED SCAN") || title.contains("سکین") -> "SCAN"
+            title.contains("AI ANALYSIS") -> "AI"
+            title.contains("3D GROUND") -> "GROUND"
+            title.contains("MINERAL") -> "MINERALS"
+            title.contains("SYSTEM SETTINGS") -> "SETTINGS"
+            else -> "SECTION_${sectionAnchors.size}"
+        }
+        sectionAnchors[key] = anchor
+        content.addView(anchor)
         content.addView(
             label(subtitle, 11f, muted).apply {
                 setPadding(0, dp(4), 0, dp(15))
@@ -878,6 +1027,9 @@ class MainActivity : Activity() {
     private fun startDetection() {
         if (scanActive) return
         receivedPackets = 0
+        signalSamples.clear()
+        signalIsElevated = false
+        spectrumGraph?.setLiveSamples(emptyList(), false)
         refreshTelemetryViews()
         if (sendBleCommand("{\"cmd\":\"start\"}")) {
             scanActive = true
@@ -913,6 +1065,10 @@ class MainActivity : Activity() {
         panel(tr("DETECTOR HARDWARE", "د کشف هارډویر")) {
             infoText(this,
                 "Controller: ESP32-S3\nProtocol: Nordic UART BLE\nDetection mode: PI\nSensor notifications: ${if (notificationsReady) "ENABLED" else "NOT READY"}")
+        }
+        panel("COIL CALIBRATION", "BASELINE SETUP") {
+            infoText(this,
+                "Calibration status: NOT CALIBRATED\nA stable baseline must be measured with the coil away from metal. Calibration is pending; no automatic offset or sensitivity correction is applied.")
         }
 
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1105,6 +1261,68 @@ class MainActivity : Activity() {
         }
         fullButton(tr("DISCONNECT BLUETOOTH", "بلوتوث قطع کړه")) {
             disconnectDevice()
+        }
+    }
+
+    /** Draws only the recent, real signal samples received from the ESP32-S3. */
+    private inner class DigitalSpectrumView(context: Context) : View(context) {
+        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = lineColor
+            strokeWidth = dp(1).toFloat()
+        }
+        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = muted
+            textSize = dp(9).toFloat()
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        private var samples: List<Int> = emptyList()
+        private var elevated = false
+
+        fun setLiveSamples(values: List<Int>, alert: Boolean) {
+            samples = values.takeLast(24)
+            elevated = alert
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawColor(bgColor)
+            val left = dp(8).toFloat()
+            val right = width - dp(8).toFloat()
+            val top = dp(15).toFloat()
+            val bottom = height - dp(19).toFloat()
+            for (i in 0..3) {
+                val y = top + (bottom - top) * i / 3f
+                canvas.drawLine(left, y, right, y, gridPaint)
+            }
+            if (samples.isEmpty()) {
+                textPaint.textAlign = Paint.Align.CENTER
+                canvas.drawText("WAITING FOR LIVE SENSOR DATA", width / 2f,
+                    height / 2f + dp(3), textPaint)
+                return
+            }
+            val maxValue = samples.maxOrNull()?.coerceAtLeast(1) ?: 1
+            val gap = dp(3).toFloat()
+            val count = samples.size
+            val barWidth = ((right - left) - gap * (count - 1)) / count
+            barPaint.color = if (elevated) red else electricCyan
+            samples.forEachIndexed { index, value ->
+                val ratio = (value.toFloat() / maxValue).coerceIn(0.03f, 1f)
+                val barHeight = (bottom - top) * ratio
+                val x = left + index * (barWidth + gap)
+                val y = bottom - barHeight
+                canvas.drawRoundRect(x, y, x + barWidth, bottom,
+                    dp(2).toFloat(), dp(2).toFloat(), barPaint)
+            }
+            textPaint.textAlign = Paint.Align.LEFT
+            canvas.drawText("SIGNAL HISTORY  •  ${samples.size} SAMPLES", left,
+                height - dp(4).toFloat(), textPaint)
+            textPaint.textAlign = Paint.Align.RIGHT
+            canvas.drawText(if (elevated) "ELEVATED" else "LIVE", right,
+                height - dp(4).toFloat(), textPaint)
         }
     }
 
