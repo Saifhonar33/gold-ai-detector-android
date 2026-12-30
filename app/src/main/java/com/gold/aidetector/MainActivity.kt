@@ -20,6 +20,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -52,7 +54,9 @@ class MainActivity : Activity() {
     private val surfaceAlt = Color.rgb(36, 42, 48)
     private val platinum = Color.rgb(229, 233, 236)
     private val titanium = Color.rgb(169, 178, 185)
-    private val champagne = Color.rgb(190, 166, 125)
+    private val champagne = Color.rgb(190, 166, 125) // restrained premium accent
+    private val electricCyan = Color.rgb(83, 190, 210)
+    private val steelBlue = Color.rgb(49, 78, 91)
     private val muted = Color.rgb(145, 155, 163)
     private val lineColor = Color.rgb(65, 74, 81)
     private val green = Color.rgb(105, 177, 139)
@@ -336,12 +340,18 @@ class MainActivity : Activity() {
         }
         header.addView(label("AFGHAN GOLD", 21f, platinum, true))
         header.addView(
-            label("AI DETECTOR  /  TITANIUM PREMIUM", 10f, champagne, true).apply {
+            label("AI DETECTOR  /  TITANIUM FUTURISTIC", 10f, electricCyan, true).apply {
                 setPadding(0, dp(3), 0, dp(8))
             }
         )
         statusText = label("", 11f, if (connectionStatus == "CONNECTED") green else muted)
         header.addView(statusText)
+        val headerRule = View(this).apply {
+            background = rounded(electricCyan, 2, electricCyan)
+        }
+        header.addView(headerRule, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(2)
+        ).apply { topMargin = dp(10) })
         root.addView(header)
 
         val scroll = ScrollView(this).apply {
@@ -413,7 +423,13 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(13), dp(14), dp(14))
             background = rounded(surfaceColor, 14, lineColor)
         }
-        box.addView(label(title, 12f, champagne, true))
+        val accentRule = View(this).apply {
+            background = rounded(electricCyan, 2, electricCyan)
+        }
+        box.addView(accentRule, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(2)
+        ).apply { bottomMargin = dp(9) })
+        box.addView(label(title, 12f, electricCyan, true))
         if (subtitle.isNotBlank()) {
             box.addView(
                 label(subtitle, 10f, muted).apply {
@@ -458,7 +474,7 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(11), dp(8), dp(10))
-            background = rounded(surfaceAlt, 10, lineColor)
+            background = rounded(surfaceAlt, 10, steelBlue)
             addView(label(title, 9f, muted, true))
             addView(label(value, 20f, platinum, true).apply {
                 setPadding(0, dp(5), 0, dp(2))
@@ -482,9 +498,9 @@ class MainActivity : Activity() {
             setPadding(dp(5), 0, dp(5), 0)
             setTextColor(if (primary) bgColor else platinum)
             background = rounded(
-                if (primary) champagne else surfaceAlt,
+                if (primary) electricCyan else surfaceAlt,
                 10,
-                if (primary) champagne else lineColor
+                if (primary) electricCyan else steelBlue
             )
             setOnClickListener { action() }
         }
@@ -502,7 +518,7 @@ class MainActivity : Activity() {
             textSize = 12f
             isAllCaps = false
             setTextColor(bgColor)
-            background = rounded(champagne, 11, champagne)
+            background = rounded(electricCyan, 11, electricCyan)
             setOnClickListener { action() }
         }
         content.addView(
@@ -580,10 +596,13 @@ class MainActivity : Activity() {
             "REAL SENSOR TELEMETRY"
         ) {
             telemetryText(this)
-            addView(label("SIGNAL GRAPH", 9f, champagne, true)
-                .apply { setPadding(0, dp(9), 0, dp(5)) })
-            addView(label("Live graph becomes available after calibrated scan samples are implemented.",
-                10f, muted))
+            addView(label("LIVE RADAR FIELD", 9f, electricCyan, true)
+                .apply { setPadding(0, dp(10), 0, dp(5)) })
+            addView(RadarDisplay(this@MainActivity), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(170)
+            ))
+            addView(label("Radar is a visual standby display. No target is shown without validated sensor data.",
+                9f, muted).apply { setPadding(0, dp(6), 0, 0) })
         }
 
         panel(
@@ -604,7 +623,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(12), dp(23), dp(12), dp(23))
-                background = rounded(bgColor, 11, lineColor)
+                background = rounded(bgColor, 11, steelBlue)
             }
             preview.addView(label("3D", 34f, titanium, true))
             preview.addView(label("GROUND SCAN", 12f, platinum, true)
@@ -987,7 +1006,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(15), dp(35), dp(15), dp(35))
-                background = rounded(bgColor, 12, lineColor)
+                background = rounded(bgColor, 12, steelBlue)
             }
             preview.addView(label("3D", 42f, titanium, true))
             preview.addView(label("SUBSURFACE MODEL", 12f, platinum, true)
@@ -1089,6 +1108,49 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Decorative radar grid only. It intentionally draws no target or sweep;
+     * real target visualization must wait for calibrated sensor samples.
+     */
+    private inner class RadarDisplay(context: Context) : View(context) {
+        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1).toFloat()
+            color = electricCyan
+            alpha = 115
+        }
+        private val axisPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1).toFloat()
+            color = titanium
+            alpha = 65
+        }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = titanium
+            textSize = dp(10).toFloat()
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val radius = minOf(width, height) * 0.39f
+            canvas.drawColor(bgColor)
+            for (factor in floatArrayOf(1f, 0.72f, 0.44f, 0.16f)) {
+                canvas.drawCircle(cx, cy, radius * factor, gridPaint)
+            }
+            canvas.drawLine(cx - radius, cy, cx + radius, cy, axisPaint)
+            canvas.drawLine(cx, cy - radius, cx, cy + radius, axisPaint)
+            canvas.drawLine(cx - radius * 0.7f, cy - radius * 0.7f,
+                cx + radius * 0.7f, cy + radius * 0.7f, axisPaint)
+            canvas.drawLine(cx - radius * 0.7f, cy + radius * 0.7f,
+                cx + radius * 0.7f, cy - radius * 0.7f, axisPaint)
+            canvas.drawText("WAITING FOR LIVE DATA", cx, cy + radius + dp(18), textPaint)
+        }
+    }
+
     private data class ScanRecord(
         val id: Long, val time: String, val signal: String, val noise: String,
         val stability: String, val packets: Int, val battery: String
@@ -1127,12 +1189,4 @@ class MainActivity : Activity() {
         }
     }
 
-    // HorizontalScrollView kept in a helper to keep the main renderer clear.
-    private class HorizontalScrollViewCompat(context: Context) :
-        android.widget.HorizontalScrollView(context) {
-        init {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-        }
-    }
 }
